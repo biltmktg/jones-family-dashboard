@@ -1,2 +1,6 @@
 dist/
 /.sites-checkout/
+node_modules/
+.wrangler/
+.dev.vars*
+.env*

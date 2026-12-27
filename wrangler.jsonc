@@ -1,0 +1,15 @@
+{
+  // FAMILY_HUB_EMAILS (comma-separated allowlist) is a secret. Never add it here: this repo is public.
+  "name": "jones-family-dashboard",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-17",
+  "workers_dev": true,
+  "preview_urls": false,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "jones-family-dashboard",
+      "migrations_dir": "drizzle"
+    }
+  ]
+}

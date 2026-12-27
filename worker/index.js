@@ -772,46 +772,27 @@ const PAGE = [
 const json = (data,status=200) => Response.json(data,{status,headers:{"Cache-Control":"no-store"}});
 const keyPattern = IS_FAMILY ? /^(?:(?:meeting|mindset)-(?:[0-9]|[1-4][0-9]|5[01])|missions-(?:[0-9]|1[01])|child-week-(?:monroe|callahan)-(?:[0-9]|[1-4][0-9]|5[01])|rhythms|actions|consequences|monroe|callahan)$/ : /^(meeting-(?:[0-9]|1[01])|retreat|dates|actions)$/;
 
-const familyAccessBucket = "family-hub-account-bindings";
+// Everyone on the allowlist shares one set of records.
+const recordOwner = "jones-family";
 const normalizeEmail = value => (value ?? "").trim().toLowerCase();
 
-async function boundAccount(db,role) {
-  const {results}=await db.prepare("SELECT value FROM records WHERE owner=? AND name=?")
-    .bind(familyAccessBucket,role).all();
-  return results.length ? JSON.parse(results[0].value).user : null;
-}
-
-async function familyRecordOwner(request,env,user) {
-  const ownerEmail=normalizeEmail(env.FAMILY_HUB_OWNER_EMAIL);
-  const memberEmail=normalizeEmail(env.FAMILY_HUB_MEMBER_EMAIL);
-  if(!ownerEmail || !memberEmail || ownerEmail===memberEmail) {
-    return {error:"Shared Family Hub access is temporarily unavailable.",status:503};
-  }
-  const email=normalizeEmail(request.headers.get("oai-authenticated-user-email"));
-  const role=email===ownerEmail?"owner":email===memberEmail?"member":null;
-  if(!role)return {error:"Sign in with an invited Family Hub account.",status:403};
-
-  const owner=await boundAccount(env.DB,"owner");
-  if(role==="member" && !owner) {
-    return {error:"The Family Hub owner needs to open the dashboard once before shared notes are available.",status:503};
-  }
-  let boundUser=role==="owner"?owner:await boundAccount(env.DB,role);
-  if(!boundUser) {
-    await env.DB.prepare("INSERT INTO records (owner,name,value,revision) VALUES (?,?,?,1) ON CONFLICT DO NOTHING")
-      .bind(familyAccessBucket,role,JSON.stringify({user})).run();
-    boundUser=await boundAccount(env.DB,role);
-  }
-  if(boundUser!==user)return {error:"This ChatGPT account is not the one linked to the Family Hub.",status:403};
-
-  // Keep the original owner's record keys and revisions in place.
-  return {owner:role==="owner"?user:owner};
+// ctx.access is set by Cloudflare after an Access sign-in. Request headers can't create it.
+async function accessProblem(env,ctx) {
+  const allowed=(env.FAMILY_HUB_EMAILS ?? "").split(",").map(normalizeEmail).filter(Boolean);
+  if(!allowed.length)return {error:"Shared Family Hub access is temporarily unavailable.",status:503};
+  if(!ctx.access)return {error:"Sign in to open this private dashboard.",status:401};
+  const identity=await ctx.access.getIdentity();
+  if(!allowed.includes(normalizeEmail(identity?.email)))return {error:"Sign in with an invited Family Hub account.",status:403};
+  return null;
 }
 
 export default {
-  async fetch(request,env) {
+  async fetch(request,env,ctx) {
     const path = new URL(request.url).pathname;
-    const user = request.headers.get("oai-authenticated-user-id");
-    if (!user) return json({error:"Sign in to open this private dashboard."},401);
+    let problem;
+    try {problem=await accessProblem(env,ctx);}
+    catch {problem={error:"Sign-in couldn't be checked. Refresh to try again.",status:503};}
+    if (problem) return json({error:problem.error},problem.status);
     if (path === "/" && request.method === "GET") {
       return new Response(PAGE,{headers:{
         "Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store",
@@ -822,11 +803,8 @@ export default {
     if(request.method!=="GET" && request.method!=="PUT")return json({error:"Method not supported."},405);
     if(request.method==="PUT" && request.headers.get("origin")!==new URL(request.url).origin)return json({error:"Invalid origin."},403);
     try {
-      const access=await familyRecordOwner(request,env,user);
-      if(access.error)return json({error:access.error},access.status);
-      const {owner}=access;
       if (request.method === "GET") {
-        const {results}=await env.DB.prepare("SELECT name, value, revision FROM records WHERE owner = ?").bind(owner).all();
+        const {results}=await env.DB.prepare("SELECT name, value, revision FROM records WHERE owner = ?").bind(recordOwner).all();
         return json(Object.fromEntries(results.map(row=>[row.name,{value:JSON.parse(row.value),revision:row.revision}])));
       }
       const body=await request.text();
@@ -839,8 +817,8 @@ export default {
           !value || typeof value!=="object" || Array.isArray(value)) return json({error:"Invalid entry."},400);
       const encoded=JSON.stringify(value);
       const result=revision===0 ?
-        await env.DB.prepare("INSERT INTO records (owner,name,value,revision) VALUES (?,?,?,1) ON CONFLICT DO NOTHING").bind(owner,key,encoded).run() :
-        await env.DB.prepare("UPDATE records SET value=?, revision=revision+1 WHERE owner=? AND name=? AND revision=?").bind(encoded,owner,key,revision).run();
+        await env.DB.prepare("INSERT INTO records (owner,name,value,revision) VALUES (?,?,?,1) ON CONFLICT DO NOTHING").bind(recordOwner,key,encoded).run() :
+        await env.DB.prepare("UPDATE records SET value=?, revision=revision+1 WHERE owner=? AND name=? AND revision=?").bind(encoded,recordOwner,key,revision).run();
       return result.meta.changes===1 ? json({value,revision:revision+1}) : json({error:"Entry changed."},409);
     } catch {
       return json({error:"Your entries are temporarily unavailable."},503);
