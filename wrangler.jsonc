@@ -9,6 +9,7 @@
     {
       "binding": "DB",
       "database_name": "jones-family-dashboard",
+      "database_id": "72f9b76e-b137-421f-a3af-63b3cbafc20e",
       "migrations_dir": "drizzle"
     }
   ]
