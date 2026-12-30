@@ -1,5 +1,5 @@
 {
-  // FAMILY_HUB_EMAILS (comma-separated allowlist) is a secret. Never add it here: this repo is public.
+  // FAMILY_HUB_EMAILS (comma-separated allowlist) and ANTHROPIC_API_KEY (sorts retreat conversations) are secrets. Never add them here: this repo is public.
   "name": "jones-family-dashboard",
   "main": "worker/index.js",
   "compatibility_date": "2026-12-17",
